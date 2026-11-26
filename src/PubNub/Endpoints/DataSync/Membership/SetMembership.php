@@ -11,9 +11,15 @@ use PubNub\Exceptions\PubNubValidationException;
 use PubNub\Models\Consumer\DataSync\PNDataSyncMembershipResult;
 
 /**
- * Replaces a DataSync membership in full.
+ * Replaces a DataSync membership in full, or creates it when it doesn't exist yet.
  *
- * The linked channel and user are immutable and are therefore never sent.
+ * Without ifMatchesETag() a missing membership is created, which needs channelId() and userId();
+ * with it, the request only ever updates. The linked channel and user are immutable, so on an
+ * existing membership they have to be left out or match the stored ones.
+ *
+ * Access Manager permissions: get and update with ifMatchesETag(); without it, get and create for
+ * a membership that doesn't exist, or get and update for one that does. Grant get, create and
+ * update when it isn't known which.
  */
 class SetMembership extends DataSyncEndpoint
 {
@@ -27,6 +33,10 @@ class SetMembership extends DataSyncEndpoint
     protected int $endpointOperationType = PNOperationType::PNDataSyncSetMembershipOperation;
     protected string $endpointName = "SetMembership";
 
+    protected ?string $channelId = null;
+
+    protected ?string $userId = null;
+
     protected ?int $relationshipClassVersion = null;
 
     /**
@@ -35,6 +45,28 @@ class SetMembership extends DataSyncEndpoint
     public function membershipId(string $membershipId): static
     {
         $this->id = $membershipId;
+        return $this;
+    }
+
+    /**
+     * Required when the membership is created; optional when it already exists.
+     *
+     * @return $this
+     */
+    public function channelId(string $channelId): static
+    {
+        $this->channelId = $channelId;
+        return $this;
+    }
+
+    /**
+     * Required when the membership is created; optional when it already exists.
+     *
+     * @return $this
+     */
+    public function userId(string $userId): static
+    {
+        $this->userId = $userId;
         return $this;
     }
 
@@ -62,7 +94,17 @@ class SetMembership extends DataSyncEndpoint
      */
     protected function buildData()
     {
-        $data = ['relationshipClassVersion' => $this->relationshipClassVersion];
+        $data = [];
+
+        if ($this->channelId !== null && $this->channelId !== '') {
+            $data['channelId'] = $this->channelId;
+        }
+
+        if ($this->userId !== null && $this->userId !== '') {
+            $data['userId'] = $this->userId;
+        }
+
+        $data['relationshipClassVersion'] = $this->relationshipClassVersion;
 
         return $this->envelopeData($this->withPayloadAndStatus($data));
     }

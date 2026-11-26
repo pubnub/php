@@ -350,6 +350,43 @@ $result = $pubnub->dataSync()->setEntity()
 printf("Replaced entity, new ETag %s\n", $result->getETag());
 // snippet.end
 
+// snippet.set_entity_create_or_replace
+// Without ifMatchesETag() the PUT creates the entity when it doesn't exist yet, so it also
+// carries the class a create needs. The token needs get, create and update for this to work
+// either way.
+$envelope = $pubnub->dataSync()->setEntity()
+    ->entityId('product-boot-7')
+    ->entityClass('product')
+    ->entityClassVersion(1)
+    ->payload(['name' => 'Trail Boot', 'price' => 129.99, 'stock' => 3])
+    ->envelope();
+
+if (!$envelope->isError()) {
+    $created = $envelope->getStatus()->getStatusCode() === 201;
+    printf("%s entity, ETag %s\n", $created ? 'Created' : 'Replaced', $envelope->getResult()->getETag());
+}
+// snippet.end
+
+// snippet.set_entity_update_only
+// With ifMatchesETag() the PUT never creates; it fails unless the stored ETag matches.
+$current = $pubnub->dataSync()->getEntity()
+    ->entityId('product-boot-7')
+    ->sync();
+
+$result = $pubnub->dataSync()->setEntity()
+    ->entityId('product-boot-7')
+    ->entityClassVersion(1)
+    ->payload(['name' => 'Trail Boot', 'price' => 119.99, 'stock' => 3])
+    ->ifMatchesETag((string) $current->getETag())
+    ->sync();
+
+printf("Updated entity, new ETag %s\n", $result->getETag());
+// snippet.end
+
+$pubnub->dataSync()->deleteEntity()
+    ->entityId('product-boot-7')
+    ->sync();
+
 // snippet.update_entity_basic_usage
 $patch = (new PNDataSyncPatch())
     ->replace('/payload/price', 79.99);

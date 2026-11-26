@@ -225,9 +225,32 @@ class DataSyncRequestTest extends TestCase
         $this->assertSame(self::ENTITY_MEDIA_TYPE, $request->getHeaderLine('Content-Type'));
         $this->assertSame('abc123', $request->getHeaderLine('If-Match'));
 
-        // entityClass is immutable and must never be sent on a replace.
+        // Fields only needed to create the entity are left out when they aren't set.
         $this->assertSame(
             '{"data":{"entityClassVersion":1,"status":"inactive","payload":{"make":"Toyota"}}}',
+            (string) $request->getBody()
+        );
+    }
+
+    public function testSetEntityCarriesTheFieldsNeededToCreateIt(): void
+    {
+        $request = $this->pubnub->dataSync()->setEntity()
+            ->entityId('vehicle-1')
+            ->entityClass('vehicle')
+            ->entityClassVersion(1)
+            ->entityClassLevel('SubKey')
+            ->status('active')
+            ->payload(['make' => 'Toyota'])
+            ->getRequest();
+
+        $this->assertSame('PUT', $request->getMethod());
+        $this->assertSame('/v1/datasync/subkeys/sub-key/entities/vehicle-1', $request->getUri()->getPath());
+        $this->assertFalse($request->hasHeader('If-Match'));
+
+        // The id stays in the path, so unlike a POST create the body never carries it.
+        $this->assertSame(
+            '{"data":{"entityClass":"vehicle","entityClassVersion":1,"entityClassLevel":"SubKey",'
+                . '"status":"active","payload":{"make":"Toyota"}}}',
             (string) $request->getBody()
         );
     }
@@ -368,9 +391,29 @@ class DataSyncRequestTest extends TestCase
         $this->assertSame(self::RELATIONSHIP_MEDIA_TYPE, $request->getHeaderLine('Content-Type'));
         $this->assertSame('abc123', $request->getHeaderLine('If-Match'));
 
-        // The class and the two linked entities are immutable, so a replace never sends them.
+        // The class and the two linked entities are only needed to create, so unset they're left out.
         $this->assertSame(
             '{"data":{"relationshipClassVersion":1,"status":"updated","payload":{"role":"admin"}}}',
+            (string) $request->getBody()
+        );
+    }
+
+    public function testSetRelationshipCarriesTheFieldsNeededToCreateIt(): void
+    {
+        $request = $this->pubnub->dataSync()->setRelationship()
+            ->relationshipId('rel-1')
+            ->entityAId('user-1')
+            ->entityBId('vehicle-1')
+            ->relationshipClass('owns')
+            ->relationshipClassVersion(1)
+            ->status('active')
+            ->getRequest();
+
+        $this->assertSame('PUT', $request->getMethod());
+        $this->assertSame('/v1/datasync/subkeys/sub-key/relationships/rel-1', $request->getUri()->getPath());
+        $this->assertSame(
+            '{"data":{"entityAId":"user-1","entityBId":"vehicle-1","relationshipClass":"owns",'
+                . '"relationshipClassVersion":1,"status":"active"}}',
             (string) $request->getBody()
         );
     }
@@ -430,6 +473,60 @@ class DataSyncRequestTest extends TestCase
         // entityClass is left out so the server applies the predefined "User" class.
         $this->assertSame(
             '{"data":{"id":"user-1","entityClassVersion":1,"payload":{"name":"Alice"}}}',
+            (string) $request->getBody()
+        );
+    }
+
+    public function testSetUserRequest(): void
+    {
+        $request = $this->pubnub->dataSync()->setUser()
+            ->userId('user-1')
+            ->entityClassVersion(1)
+            ->payload(['name' => 'Alice'])
+            ->getRequest();
+
+        $this->assertSame('PUT', $request->getMethod());
+        $this->assertSame('/v1/datasync/subkeys/sub-key/users/user-1', $request->getUri()->getPath());
+        $this->assertSame(
+            'application/vnd.pubnub.objects.user+json;version=1',
+            $request->getHeaderLine('Content-Type')
+        );
+
+        // Left out, the class defaults to "User" if the PUT creates the record.
+        $this->assertSame(
+            '{"data":{"entityClassVersion":1,"payload":{"name":"Alice"}}}',
+            (string) $request->getBody()
+        );
+    }
+
+    public function testSetUserSendsASubclassForCreation(): void
+    {
+        $request = $this->pubnub->dataSync()->setUser()
+            ->userId('user-1')
+            ->entityClass('Employee')
+            ->entityClassVersion(2)
+            ->entityClassLevel('Global')
+            ->getRequest();
+
+        $this->assertSame(
+            '{"data":{"entityClass":"Employee","entityClassVersion":2,"entityClassLevel":"Global"}}',
+            (string) $request->getBody()
+        );
+    }
+
+    public function testSetChannelSendsASubclassForCreation(): void
+    {
+        $request = $this->pubnub->dataSync()->setChannel()
+            ->channelId('channel-1')
+            ->entityClass('PrivateChannel')
+            ->entityClassVersion(1)
+            ->entityClassLevel('SubKey')
+            ->getRequest();
+
+        $this->assertSame('PUT', $request->getMethod());
+        $this->assertSame('/v1/datasync/subkeys/sub-key/channels/channel-1', $request->getUri()->getPath());
+        $this->assertSame(
+            '{"data":{"entityClass":"PrivateChannel","entityClassVersion":1,"entityClassLevel":"SubKey"}}',
             (string) $request->getBody()
         );
     }
@@ -496,6 +593,43 @@ class DataSyncRequestTest extends TestCase
         );
 
         // Membership is a predefined relationship class, so no relationshipClass is sent.
+        $this->assertSame(
+            '{"data":{"channelId":"channel-1","userId":"user-1","relationshipClassVersion":1}}',
+            (string) $request->getBody()
+        );
+    }
+
+    public function testSetMembershipRequest(): void
+    {
+        $request = $this->pubnub->dataSync()->setMembership()
+            ->membershipId('mem-1')
+            ->relationshipClassVersion(1)
+            ->status('updated')
+            ->ifMatchesETag('abc123')
+            ->getRequest();
+
+        $this->assertSame('PUT', $request->getMethod());
+        $this->assertSame('/v1/datasync/subkeys/sub-key/memberships/mem-1', $request->getUri()->getPath());
+        $this->assertSame('abc123', $request->getHeaderLine('If-Match'));
+        $this->assertSame(
+            '{"data":{"relationshipClassVersion":1,"status":"updated"}}',
+            (string) $request->getBody()
+        );
+    }
+
+    public function testSetMembershipCarriesTheFieldsNeededToCreateIt(): void
+    {
+        $request = $this->pubnub->dataSync()->setMembership()
+            ->membershipId('mem-1')
+            ->channelId('channel-1')
+            ->userId('user-1')
+            ->relationshipClassVersion(1)
+            ->getRequest();
+
+        $this->assertSame(
+            'application/vnd.pubnub.objects.membership+json;version=1',
+            $request->getHeaderLine('Content-Type')
+        );
         $this->assertSame(
             '{"data":{"channelId":"channel-1","userId":"user-1","relationshipClassVersion":1}}',
             (string) $request->getBody()

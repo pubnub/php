@@ -11,9 +11,16 @@ use PubNub\Exceptions\PubNubValidationException;
 use PubNub\Models\Consumer\DataSync\PNDataSyncRelationshipResult;
 
 /**
- * Replaces a DataSync relationship in full.
+ * Replaces a DataSync relationship in full, or creates it when it doesn't exist yet.
  *
- * The relationship class and the two linked entities are immutable and are therefore never sent.
+ * Without ifMatchesETag() a missing relationship is created, which needs entityAId(), entityBId()
+ * and relationshipClass(); with it, the request only ever updates. The relationship class and the
+ * two linked entities are immutable, so on an existing relationship they have to be left out or
+ * match the stored ones.
+ *
+ * Access Manager permissions: get and update with ifMatchesETag(); without it, get and create for
+ * a relationship that doesn't exist, or get and update for one that does. Grant get, create and
+ * update when it isn't known which.
  */
 class SetRelationship extends DataSyncEndpoint
 {
@@ -27,6 +34,12 @@ class SetRelationship extends DataSyncEndpoint
     protected int $endpointOperationType = PNOperationType::PNDataSyncSetRelationshipOperation;
     protected string $endpointName = "SetRelationship";
 
+    protected ?string $entityAId = null;
+
+    protected ?string $entityBId = null;
+
+    protected ?string $relationshipClass = null;
+
     protected ?int $relationshipClassVersion = null;
 
     /**
@@ -35,6 +48,41 @@ class SetRelationship extends DataSyncEndpoint
     public function relationshipId(string $relationshipId): static
     {
         $this->id = $relationshipId;
+        return $this;
+    }
+
+    /**
+     * Identifier of the entity on the source side of the relationship. Required when the
+     * relationship is created; optional when it already exists.
+     *
+     * @return $this
+     */
+    public function entityAId(string $entityAId): static
+    {
+        $this->entityAId = $entityAId;
+        return $this;
+    }
+
+    /**
+     * Identifier of the entity on the target side of the relationship. Required when the
+     * relationship is created; optional when it already exists.
+     *
+     * @return $this
+     */
+    public function entityBId(string $entityBId): static
+    {
+        $this->entityBId = $entityBId;
+        return $this;
+    }
+
+    /**
+     * Required when the relationship is created; optional when it already exists.
+     *
+     * @return $this
+     */
+    public function relationshipClass(string $relationshipClass): static
+    {
+        $this->relationshipClass = $relationshipClass;
         return $this;
     }
 
@@ -62,7 +110,21 @@ class SetRelationship extends DataSyncEndpoint
      */
     protected function buildData()
     {
-        $data = ['relationshipClassVersion' => $this->relationshipClassVersion];
+        $data = [];
+
+        if ($this->entityAId !== null && $this->entityAId !== '') {
+            $data['entityAId'] = $this->entityAId;
+        }
+
+        if ($this->entityBId !== null && $this->entityBId !== '') {
+            $data['entityBId'] = $this->entityBId;
+        }
+
+        if ($this->relationshipClass !== null && $this->relationshipClass !== '') {
+            $data['relationshipClass'] = $this->relationshipClass;
+        }
+
+        $data['relationshipClassVersion'] = $this->relationshipClassVersion;
 
         return $this->envelopeData($this->withPayloadAndStatus($data));
     }
