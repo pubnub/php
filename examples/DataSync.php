@@ -606,6 +606,41 @@ $pubnub->addListener(new DataSyncListener());
 $pubnub->subscribe()->channels('product-sneaker-42')->execute();
 // snippet.end
 
+// snippet.data_sync_relationship_delete_event
+class MembershipRemovalListener extends SubscribeCallback
+{
+    public function status($pubnub, $status)
+    {
+    }
+
+    public function message($pubnub, $message)
+    {
+    }
+
+    public function presence($pubnub, $presence)
+    {
+    }
+
+    public function dataSyncEvent($pubnub, $event)
+    {
+        if ($event->getEvent() !== 'delete' || $event->getType() !== 'membership') {
+            return;
+        }
+
+        // For a membership, entity A is the channel and entity B is the user.
+        printf(
+            "Membership %s removed user %s from channel %s\n",
+            $event->getId(),
+            $event->getEntityBId(),
+            $event->getEntityAId()
+        );
+    }
+}
+
+$pubnub->addListener(new MembershipRemovalListener());
+$pubnub->subscribe()->channels('general')->execute();
+// snippet.end
+
 // snippet.subscribe_to_projection_channels
 class ProjectionListener extends SubscribeCallback
 {
