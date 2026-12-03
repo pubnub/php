@@ -11,9 +11,16 @@ use PubNub\Exceptions\PubNubValidationException;
 use PubNub\Models\Consumer\DataSync\PNDataSyncUserResult;
 
 /**
- * Replaces a DataSync user in full.
+ * Replaces a DataSync user in full, or creates it when it doesn't exist yet.
  *
  * Anything left unset is cleared, so use updateUser() when only some fields should change.
+ * Without ifMatchesETag() a missing user is created; with it, the request only ever updates.
+ * User is a predefined entity class, so entityClass may be left out and defaults to "User" on
+ * creation. It is immutable, so on an existing user it has to be left out or match the stored one.
+ *
+ * Access Manager permissions: get and update with ifMatchesETag(); without it, get and create for
+ * a user that doesn't exist, or get and update for one that does. Grant get, create and update
+ * when it isn't known which.
  */
 class SetUser extends DataSyncEndpoint
 {
@@ -27,7 +34,11 @@ class SetUser extends DataSyncEndpoint
     protected int $endpointOperationType = PNOperationType::PNDataSyncSetUserOperation;
     protected string $endpointName = "SetUser";
 
+    protected ?string $entityClass = null;
+
     protected ?int $entityClassVersion = null;
+
+    protected ?string $entityClassLevel = null;
 
     /**
      * @return $this
@@ -39,11 +50,33 @@ class SetUser extends DataSyncEndpoint
     }
 
     /**
+     * Only needed when the key defines a class that derives from User.
+     *
+     * @return $this
+     */
+    public function entityClass(string $entityClass): static
+    {
+        $this->entityClass = $entityClass;
+        return $this;
+    }
+
+    /**
      * @return $this
      */
     public function entityClassVersion(int $entityClassVersion): static
     {
         $this->entityClassVersion = $entityClassVersion;
+        return $this;
+    }
+
+    /**
+     * Either "Global" or "SubKey". Only used when the user is created.
+     *
+     * @return $this
+     */
+    public function entityClassLevel(string $entityClassLevel): static
+    {
+        $this->entityClassLevel = $entityClassLevel;
         return $this;
     }
 
@@ -62,7 +95,17 @@ class SetUser extends DataSyncEndpoint
      */
     protected function buildData()
     {
-        $data = ['entityClassVersion' => $this->entityClassVersion];
+        $data = [];
+
+        if ($this->entityClass !== null && $this->entityClass !== '') {
+            $data['entityClass'] = $this->entityClass;
+        }
+
+        $data['entityClassVersion'] = $this->entityClassVersion;
+
+        if ($this->entityClassLevel !== null && $this->entityClassLevel !== '') {
+            $data['entityClassLevel'] = $this->entityClassLevel;
+        }
 
         return $this->envelopeData($this->withPayloadAndStatus($data));
     }

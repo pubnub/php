@@ -224,6 +224,8 @@ class DataSyncEventTest extends TestCase
             $this->assertSame($relationshipId, $deleted->getId());
             $this->assertNotEmpty($deleted->getDeletedAt());
             $this->assertNull($deleted->getRelationship());
+            $this->assertSame($entityAId, $deleted->getEntityAId());
+            $this->assertSame($entityBId, $deleted->getEntityBId());
         } finally {
             $this->pubnub->dataSync()->deleteEntity()->entityId($entityAId)->sync();
             $this->pubnub->dataSync()->deleteEntity()->entityId($entityBId)->sync();
@@ -358,8 +360,60 @@ class DataSyncEventTest extends TestCase
             $this->assertSame($membershipId, $deleted->getId());
             $this->assertNotEmpty($deleted->getDeletedAt());
             $this->assertNull($deleted->getMembership());
+            // The delete names the two records the membership linked, channel first and user second.
+            $this->assertSame($channelId, $deleted->getEntityAId());
+            $this->assertSame($userId, $deleted->getEntityBId());
         } finally {
             $this->pubnub->dataSync()->deleteUser()->userId($userId)->sync();
+            $this->pubnub->dataSync()->deleteChannel()->channelId($channelId)->sync();
+        }
+    }
+
+    /**
+     * A listener on a channel with several members has to be able to tell which member a delete
+     * removed, since the membership's own id says nothing about the user it linked.
+     */
+    public function testDeletingOneOfAChannelsMembershipsNamesTheRemovedUser(): void
+    {
+        $channelId = $this->createChannel();
+        $firstUserId = $this->createUser();
+        $secondUserId = $this->createUser();
+        $firstMembershipId = 'php-sdk-event-mem-' . uniqid();
+        $secondMembershipId = 'php-sdk-event-mem-' . uniqid();
+
+        try {
+            foreach ([$firstMembershipId => $firstUserId, $secondMembershipId => $secondUserId] as $id => $userId) {
+                $this->pubnub->dataSync()->createMembership()
+                    ->membershipId($id)
+                    ->channelId($channelId)
+                    ->userId($userId)
+                    ->relationshipClassVersion(1)
+                    ->status('active')
+                    ->payload(['role' => 'member'])
+                    ->sync();
+            }
+
+            $trigger = function () use ($firstMembershipId): void {
+                $this->pubnub->dataSync()->deleteMembership()
+                    ->membershipId($firstMembershipId)
+                    ->sync();
+            };
+            $accepts = static fn(PNDataSyncEventResult $event): bool
+                => strtolower((string) $event->getEvent()) === 'delete'
+                    && $event->getId() === $firstMembershipId;
+
+            $events = $this->captureEvents($channelId, 1, $trigger, $accepts);
+            $deleted = $events[0];
+
+            $this->assertSame('membership', strtolower((string) $deleted->getType()));
+            $this->assertSame($channelId, $deleted->getChannel());
+            $this->assertSame($channelId, $deleted->getEntityAId());
+            $this->assertSame($firstUserId, $deleted->getEntityBId());
+            $this->assertNotSame($secondUserId, $deleted->getEntityBId());
+        } finally {
+            $this->pubnub->dataSync()->deleteMembership()->membershipId($secondMembershipId)->sync();
+            $this->pubnub->dataSync()->deleteUser()->userId($firstUserId)->sync();
+            $this->pubnub->dataSync()->deleteUser()->userId($secondUserId)->sync();
             $this->pubnub->dataSync()->deleteChannel()->channelId($channelId)->sync();
         }
     }

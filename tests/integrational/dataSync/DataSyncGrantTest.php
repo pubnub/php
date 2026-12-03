@@ -233,18 +233,6 @@ class DataSyncGrantTest extends TestCase
     }
 
     /**
-     * Remove this and its calls once the server-side PUT upsert fix is deployed.
-     */
-    private function skipUntilPutUpsertFix(): void
-    {
-        $this->markTestSkipped(
-            'Access Manager currently requires both create and update for a PUT without If-Match, and an '
-                . 'upsert needs an entity class setEntity() does not send. Re-enable once the server-side '
-                . 'PUT upsert fix is deployed.'
-        );
-    }
-
-    /**
      * @param Permissions|false $granted
      */
     private function granted($granted, string $message): Permissions
@@ -420,8 +408,6 @@ class DataSyncGrantTest extends TestCase
 
     public function testUpdateGrantAllowsWritingTheGrantedEntity(): void
     {
-        $this->skipUntilPutUpsertFix();
-
         $entityId = $this->createEntity();
 
         $token = $this->grant(function (GrantToken $grant) use ($entityId): void {
@@ -446,10 +432,12 @@ class DataSyncGrantTest extends TestCase
         );
     }
 
-    public function testCreateGrantAllowsWritingTheGrantedEntity(): void
+    /**
+     * Replacing a record that already exists is an update, whichever way it is sent, so create
+     * alone doesn't cover it.
+     */
+    public function testCreateGrantDoesNotAllowReplacingAnExistingEntity(): void
     {
-        $this->skipUntilPutUpsertFix();
-
         $entityId = $this->createEntity();
 
         $token = $this->grant(function (GrantToken $grant) use ($entityId): void {
@@ -458,25 +446,20 @@ class DataSyncGrantTest extends TestCase
 
         $client = $this->clientWithToken($token);
 
-        $updated = $client->dataSync()->setEntity()
-            ->entityId($entityId)
-            ->entityClassVersion(1)
-            ->status('updated')
-            ->payload(['make' => 'Honda'])
-            ->sync();
-
-        $this->assertSame('updated', $updated->getData()->getStatus());
-
         $this->assertDenied(
-            fn() => $client->dataSync()->deleteEntity()->entityId($entityId)->sync(),
-            'create permission must not imply delete'
+            fn() => $client->dataSync()->setEntity()
+                ->entityId($entityId)
+                ->entityClass($this->entityClass)
+                ->entityClassVersion(1)
+                ->status('updated')
+                ->payload(['make' => 'Honda'])
+                ->sync(),
+            'get and create must not allow replacing an entity that already exists'
         );
     }
 
     public function testCreateGrantAllowsSettingAnEntityThatDoesNotExistYet(): void
     {
-        $this->skipUntilPutUpsertFix();
-
         $entityId = 'php-sdk-pam-' . uniqid();
         $this->createdEntityIds[] = $entityId;
 
@@ -488,6 +471,7 @@ class DataSyncGrantTest extends TestCase
 
         $created = $client->dataSync()->setEntity()
             ->entityId($entityId)
+            ->entityClass($this->entityClass)
             ->entityClassVersion(1)
             ->status('active')
             ->payload(['make' => 'Honda'])
@@ -502,10 +486,41 @@ class DataSyncGrantTest extends TestCase
         );
     }
 
+    public function testUpdateGrantDoesNotAllowSettingAnEntityThatDoesNotExistYet(): void
+    {
+        $entityId = 'php-sdk-pam-' . uniqid();
+        $this->createdEntityIds[] = $entityId;
+
+        $token = $this->grant(function (GrantToken $grant) use ($entityId): void {
+            $grant->addDataSyncEntityResources([$entityId => ['get' => true, 'update' => true]]);
+        });
+
+        $client = $this->clientWithToken($token);
+
+        $this->assertDenied(
+            fn() => $client->dataSync()->setEntity()
+                ->entityId($entityId)
+                ->entityClass($this->entityClass)
+                ->entityClassVersion(1)
+                ->status('active')
+                ->sync(),
+            'get and update must not allow a PUT that creates the entity'
+        );
+
+        try {
+            $this->admin->dataSync()->getEntity()->entityId($entityId)->sync();
+            $this->fail('the denied PUT must not have created the entity');
+        } catch (PubNubServerException $exception) {
+            $this->assertSame(404, $exception->getStatusCode());
+        }
+    }
+
+    /**
+     * Get, create and update together is the grant for a PUT that has to work whether or not the
+     * entity exists yet.
+     */
     public function testCreateAndUpdateGrantAllowsSettingAnEntityThatDoesNotExistYet(): void
     {
-        $this->skipUntilPutUpsertFix();
-
         $entityId = 'php-sdk-pam-' . uniqid();
         $this->createdEntityIds[] = $entityId;
 
@@ -519,6 +534,7 @@ class DataSyncGrantTest extends TestCase
 
         $created = $client->dataSync()->setEntity()
             ->entityId($entityId)
+            ->entityClass($this->entityClass)
             ->entityClassVersion(1)
             ->status('active')
             ->payload(['make' => 'Honda'])
@@ -526,6 +542,16 @@ class DataSyncGrantTest extends TestCase
 
         $this->assertSame($entityId, $created->getId());
         $this->assertSame('active', $created->getData()->getStatus());
+
+        $replaced = $client->dataSync()->setEntity()
+            ->entityId($entityId)
+            ->entityClass($this->entityClass)
+            ->entityClassVersion(1)
+            ->status('replaced')
+            ->payload(['make' => 'Mazda'])
+            ->sync();
+
+        $this->assertSame('replaced', $replaced->getData()->getStatus());
 
         $this->assertDenied(
             fn() => $client->dataSync()->deleteEntity()->entityId($entityId)->sync(),

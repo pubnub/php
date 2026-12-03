@@ -145,6 +145,63 @@ class DataSyncEventResultTest extends TestCase
         $this->assertSame('2026-08-21T11:00:00Z', $event->getDeletedAt());
         $this->assertNull($event->getEntity());
         $this->assertNull($event->getRelationship());
+        $this->assertNull($event->getEntityAId());
+        $this->assertNull($event->getEntityBId());
+    }
+
+    public function testMembershipDeleteEventNamesTheChannelAndTheUser(): void
+    {
+        $event = PNDataSyncEventResult::fromPayload($this->payload([
+            'version' => '1.0',
+            'metadata' => [
+                'event' => 'delete',
+                'source' => 'data-sync',
+                'type' => 'membership',
+                'className' => 'Membership',
+                'classLevel' => 'Global',
+                'classVersion' => 1,
+            ],
+            'data' => [
+                'id' => 'mem-1',
+                'deletedAt' => '2026-11-30T13:06:32.178308Z',
+                'channelId' => 'channel-1',
+                'userId' => 'user-1',
+            ],
+        ]));
+
+        $this->assertNotNull($event);
+        $this->assertSame('mem-1', $event->getId());
+        $this->assertSame('2026-11-30T13:06:32.178308Z', $event->getDeletedAt());
+        // Channel first and user second, as getRelationship() reports them on a create or update.
+        $this->assertSame('channel-1', $event->getEntityAId());
+        $this->assertSame('user-1', $event->getEntityBId());
+        $this->assertNull($event->getMembership());
+        $this->assertNull($event->getRelationship());
+    }
+
+    public function testRelationshipDeleteEventNamesBothEntities(): void
+    {
+        $event = PNDataSyncEventResult::fromPayload($this->payload([
+            'metadata' => [
+                'event' => 'delete',
+                'source' => 'data-sync',
+                'type' => 'relationship',
+                'className' => 'owns',
+                'classVersion' => '1',
+            ],
+            'data' => [
+                'id' => 'rel-1',
+                'deletedAt' => '2026-11-30T13:06:32.178308Z',
+                'entityAId' => 'user-1',
+                'entityBId' => 'vehicle-1',
+            ],
+        ]));
+
+        $this->assertNotNull($event);
+        $this->assertSame('rel-1', $event->getId());
+        $this->assertSame('user-1', $event->getEntityAId());
+        $this->assertSame('vehicle-1', $event->getEntityBId());
+        $this->assertNull($event->getRelationship());
     }
 
     public function testParsesRelationshipEvent(): void
@@ -282,6 +339,9 @@ class DataSyncEventResultTest extends TestCase
         $this->assertNull($event->getMembership());
         $this->assertNull($event->getRelationship());
         $this->assertNull($event->getEntity());
+        // Servers that predate the linked ids leave both empty.
+        $this->assertNull($event->getEntityAId());
+        $this->assertNull($event->getEntityBId());
     }
 
     public function testUnknownTypeCarriesNoRecord(): void
