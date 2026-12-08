@@ -60,6 +60,10 @@ class PNDataSyncEventResult
 
     protected ?string $timetoken;
 
+    protected ?string $entityAId;
+
+    protected ?string $entityBId;
+
     public function __construct(
         ?string $version = null,
         ?string $event = null,
@@ -75,7 +79,9 @@ class PNDataSyncEventResult
         ?string $deletedAt = null,
         ?string $channel = null,
         ?string $subscription = null,
-        ?string $timetoken = null
+        ?string $timetoken = null,
+        ?string $entityAId = null,
+        ?string $entityBId = null
     ) {
         $this->version = $version;
         $this->event = $event;
@@ -92,6 +98,8 @@ class PNDataSyncEventResult
         $this->channel = $channel;
         $this->subscription = $subscription;
         $this->timetoken = $timetoken;
+        $this->entityAId = $entityAId;
+        $this->entityBId = $entityBId;
     }
 
     /**
@@ -185,6 +193,26 @@ class PNDataSyncEventResult
         return $this->deletedAt;
     }
 
+    /**
+     * On a relationship or membership delete, the first of the two records the deleted relationship
+     * linked. For a membership that is the channel, matching getRelationship()->getEntityAId() on a
+     * create or update. Null for every other event, and when the server doesn't send it.
+     */
+    public function getEntityAId(): ?string
+    {
+        return $this->entityAId;
+    }
+
+    /**
+     * On a relationship or membership delete, the second of the two records the deleted relationship
+     * linked. For a membership that is the user, matching getRelationship()->getEntityBId() on a
+     * create or update. Null for every other event, and when the server doesn't send it.
+     */
+    public function getEntityBId(): ?string
+    {
+        return $this->entityBId;
+    }
+
     public function getChannel(): ?string
     {
         return $this->channel;
@@ -253,6 +281,17 @@ class PNDataSyncEventResult
         $typeName = $type === null ? null : strtolower($type);
 
         if ($eventName === self::EVENT_DELETE) {
+            $entityAId = null;
+            $entityBId = null;
+
+            if ($typeName === self::TYPE_MEMBERSHIP) {
+                $entityAId = PNDataSyncValue::stringOrNull($data, 'channelId');
+                $entityBId = PNDataSyncValue::stringOrNull($data, 'userId');
+            } elseif ($typeName === self::TYPE_RELATIONSHIP) {
+                $entityAId = PNDataSyncValue::stringOrNull($data, 'entityAId');
+                $entityBId = PNDataSyncValue::stringOrNull($data, 'entityBId');
+            }
+
             return new self(
                 $version,
                 $event,
@@ -268,7 +307,9 @@ class PNDataSyncEventResult
                 PNDataSyncValue::stringOrNull($data, 'deletedAt'),
                 $channel,
                 $subscription,
-                $timetoken
+                $timetoken,
+                $entityAId,
+                $entityBId
             );
         }
 

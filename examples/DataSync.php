@@ -350,6 +350,43 @@ $result = $pubnub->dataSync()->setEntity()
 printf("Replaced entity, new ETag %s\n", $result->getETag());
 // snippet.end
 
+// snippet.set_entity_create_or_replace
+// Without ifMatchesETag() the PUT creates the entity when it doesn't exist yet, so it also
+// carries the class a create needs. The token needs get, create and update for this to work
+// either way.
+$envelope = $pubnub->dataSync()->setEntity()
+    ->entityId('product-boot-7')
+    ->entityClass('product')
+    ->entityClassVersion(1)
+    ->payload(['name' => 'Trail Boot', 'price' => 129.99, 'stock' => 3])
+    ->envelope();
+
+if (!$envelope->isError()) {
+    $created = $envelope->getStatus()->getStatusCode() === 201;
+    printf("%s entity, ETag %s\n", $created ? 'Created' : 'Replaced', $envelope->getResult()->getETag());
+}
+// snippet.end
+
+// snippet.set_entity_update_only
+// With ifMatchesETag() the PUT never creates; it fails unless the stored ETag matches.
+$current = $pubnub->dataSync()->getEntity()
+    ->entityId('product-boot-7')
+    ->sync();
+
+$result = $pubnub->dataSync()->setEntity()
+    ->entityId('product-boot-7')
+    ->entityClassVersion(1)
+    ->payload(['name' => 'Trail Boot', 'price' => 119.99, 'stock' => 3])
+    ->ifMatchesETag((string) $current->getETag())
+    ->sync();
+
+printf("Updated entity, new ETag %s\n", $result->getETag());
+// snippet.end
+
+$pubnub->dataSync()->deleteEntity()
+    ->entityId('product-boot-7')
+    ->sync();
+
 // snippet.update_entity_basic_usage
 $patch = (new PNDataSyncPatch())
     ->replace('/payload/price', 79.99);
@@ -567,6 +604,41 @@ class DataSyncListener extends SubscribeCallback
 
 $pubnub->addListener(new DataSyncListener());
 $pubnub->subscribe()->channels('product-sneaker-42')->execute();
+// snippet.end
+
+// snippet.data_sync_relationship_delete_event
+class MembershipRemovalListener extends SubscribeCallback
+{
+    public function status($pubnub, $status)
+    {
+    }
+
+    public function message($pubnub, $message)
+    {
+    }
+
+    public function presence($pubnub, $presence)
+    {
+    }
+
+    public function dataSyncEvent($pubnub, $event)
+    {
+        if ($event->getEvent() !== 'delete' || $event->getType() !== 'membership') {
+            return;
+        }
+
+        // For a membership, entity A is the channel and entity B is the user.
+        printf(
+            "Membership %s removed user %s from channel %s\n",
+            $event->getId(),
+            $event->getEntityBId(),
+            $event->getEntityAId()
+        );
+    }
+}
+
+$pubnub->addListener(new MembershipRemovalListener());
+$pubnub->subscribe()->channels('general')->execute();
 // snippet.end
 
 // snippet.subscribe_to_projection_channels

@@ -206,6 +206,41 @@ class DataSyncEndpointTest extends PubNubTestCase
         $this->assertSame('def456', $result->getETag());
     }
 
+    /**
+     * A PUT that creates the entity answers 201 rather than 200, and the status code is how a
+     * caller tells the two outcomes apart.
+     */
+    public function testSetEntityThatCreatesAcceptsHttp201(): void
+    {
+        $this->stub('/v1/datasync/subkeys/demo/entities/vehicle-2')
+            ->setResponseStatus(201)
+            ->setResponseBody($this->json([
+                'data' => [
+                    'id' => 'vehicle-2',
+                    'entityClass' => 'vehicle',
+                    'entityClassVersion' => 1,
+                    'status' => 'active',
+                    'eTag' => 'abc123',
+                ],
+            ]));
+
+        $envelope = $this->pubnub_demo->dataSync()->setEntity()
+            ->entityId('vehicle-2')
+            ->entityClass('vehicle')
+            ->entityClassVersion(1)
+            ->status('active')
+            ->envelope();
+
+        $this->assertFalse($envelope->isError());
+        $this->assertSame(201, $envelope->getStatus()->getStatusCode());
+
+        $result = $envelope->getResult();
+        $this->assertInstanceOf(PNDataSyncEntityResult::class, $result);
+        $this->assertSame('vehicle-2', $result->getId());
+        $this->assertSame('vehicle', $result->getData()->getEntityClass());
+        $this->assertSame('abc123', $result->getETag());
+    }
+
     public function testUpdateEntity(): void
     {
         $this->stub('/v1/datasync/subkeys/demo/entities/vehicle-1')

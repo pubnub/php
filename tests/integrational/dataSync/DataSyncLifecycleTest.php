@@ -5,6 +5,7 @@ namespace PubNubTests\integrational\dataSync;
 use PHPUnit\Framework\TestCase;
 use PubNub\Exceptions\PubNubServerException;
 use PubNub\Models\Consumer\DataSync\PNDataSyncPatch;
+use PubNub\Models\ResponseHelpers\PNEnvelope;
 use PubNub\PNConfiguration;
 use PubNub\PubNub;
 use PubNubTests\helpers\RetriesDataSyncReads;
@@ -292,6 +293,181 @@ class DataSyncLifecycleTest extends TestCase
     }
 
     /**
+     * A PUT without If-Match creates a missing entity (201) and replaces it from then on (200).
+     */
+    public function testSetCreatesAnEntityThatDoesNotExistYet(): void
+    {
+        $entityId = 'php-sdk-upsert-' . uniqid();
+
+        try {
+            $created = $this->pubnub->dataSync()->setEntity()
+                ->entityId($entityId)
+                ->entityClass($this->entityClass)
+                ->entityClassVersion(1)
+                ->status('created-by-set')
+                ->payload(['make' => 'Mazda', 'year' => 2026])
+                ->envelope();
+
+            $this->assertSucceededWith(201, $created, 'the creating PUT');
+            $this->assertSame($entityId, $created->getResult()->getId());
+            $this->assertSame($this->entityClass, $created->getResult()->getData()->getEntityClass());
+            $this->assertSame('created-by-set', $created->getResult()->getData()->getStatus());
+            $this->assertNotEmpty($created->getResult()->getETag());
+
+            $fetched = $this->readEventually(
+                fn() => $this->pubnub->dataSync()->getEntity()->entityId($entityId)->sync(),
+                null,
+                'the entity created by PUT'
+            );
+            $this->assertSame('created-by-set', $fetched->getData()->getStatus());
+
+            $replaced = $this->pubnub->dataSync()->setEntity()
+                ->entityId($entityId)
+                ->entityClass($this->entityClass)
+                ->entityClassVersion(1)
+                ->status('replaced')
+                ->payload(['make' => 'Honda'])
+                ->envelope();
+
+            $this->assertSucceededWith(200, $replaced, 'the replacing PUT');
+            $this->assertSame('replaced', $replaced->getResult()->getData()->getStatus());
+            $this->assertSame(['make' => 'Honda'], $replaced->getResult()->getData()->getPayload());
+            $this->assertNotSame($created->getResult()->getETag(), $replaced->getResult()->getETag());
+        } finally {
+            $this->deleteEntityIfPresent($entityId);
+        }
+    }
+
+    public function testSetWithIfMatchDoesNotCreateAMissingEntity(): void
+    {
+        $entityId = 'php-sdk-upsert-' . uniqid();
+
+        try {
+            $wasRejected = false;
+
+            try {
+                $this->pubnub->dataSync()->setEntity()
+                    ->entityId($entityId)
+                    ->entityClass($this->entityClass)
+                    ->entityClassVersion(1)
+                    ->status('never-created')
+                    ->ifMatchesETag('"non-matching-etag"')
+                    ->sync();
+            } catch (PubNubServerException $exception) {
+                $wasRejected = true;
+            }
+
+            $this->assertTrue($wasRejected, 'a PUT carrying If-Match must only ever update');
+
+            try {
+                $this->pubnub->dataSync()->getEntity()->entityId($entityId)->sync();
+                $this->fail('the rejected PUT must not have created the entity');
+            } catch (PubNubServerException $exception) {
+                $this->assertSame(404, $exception->getStatusCode());
+            }
+        } finally {
+            $this->deleteEntityIfPresent($entityId);
+        }
+    }
+
+    public function testSetCannotCreateAnEntityWithoutItsClass(): void
+    {
+        $entityId = 'php-sdk-upsert-' . uniqid();
+
+        try {
+            $wasRejected = false;
+
+            try {
+                $this->pubnub->dataSync()->setEntity()
+                    ->entityId($entityId)
+                    ->entityClassVersion(1)
+                    ->status('missing-class')
+                    ->sync();
+            } catch (PubNubServerException $exception) {
+                $wasRejected = true;
+            }
+
+            $this->assertTrue($wasRejected, 'creating an entity through PUT needs its class');
+        } finally {
+            $this->deleteEntityIfPresent($entityId);
+        }
+    }
+
+    public function testSetCreatesARelationshipThatDoesNotExistYet(): void
+    {
+        if ($this->relationshipClass === '') {
+            $this->markTestSkipped(
+                'Set DATASYNC_ENTITY_RELATIONSHIP to a relationship class registered on the keyset to run the '
+                    . 'DataSync relationship upsert test.'
+            );
+        }
+
+        $entityAId = $this->createEntity();
+        $entityBId = $this->createEntity();
+        $relationshipId = 'php-sdk-upsert-rel-' . uniqid();
+
+        try {
+            $created = $this->pubnub->dataSync()->setRelationship()
+                ->relationshipId($relationshipId)
+                ->entityAId($entityAId)
+                ->entityBId($entityBId)
+                ->relationshipClass($this->relationshipClass)
+                ->relationshipClassVersion(1)
+                ->status('created-by-set')
+                ->payload(['role' => 'co-owner'])
+                ->envelope();
+
+            $this->assertSucceededWith(201, $created, 'the creating PUT');
+            $relationship = $created->getResult()->getData();
+            $this->assertSame($relationshipId, $created->getResult()->getId());
+            $this->assertSame($entityAId, $relationship->getEntityAId());
+            $this->assertSame($entityBId, $relationship->getEntityBId());
+            $this->assertSame($this->relationshipClass, $relationship->getRelationshipClass());
+            $this->assertSame('created-by-set', $relationship->getStatus());
+
+            $replaced = $this->pubnub->dataSync()->setRelationship()
+                ->relationshipId($relationshipId)
+                ->entityAId($entityAId)
+                ->entityBId($entityBId)
+                ->relationshipClass($this->relationshipClass)
+                ->relationshipClassVersion(1)
+                ->status('replaced')
+                ->envelope();
+
+            $this->assertSucceededWith(200, $replaced, 'the replacing PUT');
+            $this->assertSame('replaced', $replaced->getResult()->getData()->getStatus());
+        } finally {
+            try {
+                $this->pubnub->dataSync()->deleteRelationship()->relationshipId($relationshipId)->sync();
+            } catch (PubNubServerException $exception) {
+                // Never created, which a failed assertion above may mean.
+            }
+
+            $this->pubnub->dataSync()->deleteEntity()->entityId($entityAId)->sync();
+            $this->pubnub->dataSync()->deleteEntity()->entityId($entityBId)->sync();
+        }
+    }
+
+    private function assertSucceededWith(int $statusCode, PNEnvelope $envelope, string $what): void
+    {
+        $exception = $envelope->getStatus()->getException();
+        $this->assertFalse(
+            $envelope->isError(),
+            $what . ' failed: ' . ($exception !== null ? $exception->getMessage() : 'unknown error')
+        );
+        $this->assertSame($statusCode, $envelope->getStatus()->getStatusCode(), $what . ' status code');
+    }
+
+    private function deleteEntityIfPresent(string $entityId): void
+    {
+        try {
+            $this->pubnub->dataSync()->deleteEntity()->entityId($entityId)->sync();
+        } catch (PubNubServerException $exception) {
+            // Not there, which is the expected outcome when nothing was created.
+        }
+    }
+
+    /**
      * Listing with a filter, a sort and a page size, which is the combination the signed request
      * path is most exposed to: every one of those values needs characters escaped, and the PAM
      * signature is computed over that same escaping.
@@ -406,7 +582,7 @@ class DataSyncLifecycleTest extends TestCase
                 $this->assertSame($this->relationshipClass, $fetched->getData()->getRelationshipClass());
 
                 // PUT replaces the mutable fields outright, so joinedAt does not survive it, while
-                // the immutable class and entity links stay put even though PUT never sends them.
+                // the immutable class and entity links stay put even though this PUT leaves them out.
                 $replaced = $this->pubnub->dataSync()->setRelationship()
                     ->relationshipId($relationshipId)
                     ->relationshipClassVersion(1)

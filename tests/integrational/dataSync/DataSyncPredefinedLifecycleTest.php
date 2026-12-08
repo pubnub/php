@@ -3,7 +3,9 @@
 namespace PubNubTests\integrational\dataSync;
 
 use PHPUnit\Framework\TestCase;
+use PubNub\Exceptions\PubNubServerException;
 use PubNub\Models\Consumer\DataSync\PNDataSyncPatch;
+use PubNub\Models\ResponseHelpers\PNEnvelope;
 use PubNub\PNConfiguration;
 use PubNub\PubNub;
 use PubNubTests\helpers\RetriesDataSyncReads;
@@ -186,7 +188,7 @@ class DataSyncPredefinedLifecycleTest extends TestCase
 
     /**
      * A membership is the predefined relationship between a channel and a user, so the same round
-     * trip also has to show that the two links survive a replacement that never sends them, and
+     * trip also has to show that the two links survive a replacement that leaves them out, and
      * that the record can be listed from either side.
      */
     public function testMembershipLifecycle(): void
@@ -272,6 +274,196 @@ class DataSyncPredefinedLifecycleTest extends TestCase
         } finally {
             $this->pubnub->dataSync()->deleteUser()->userId($userId)->sync();
             $this->pubnub->dataSync()->deleteChannel()->channelId($channelId)->sync();
+        }
+    }
+
+    /**
+     * A PUT without If-Match creates a missing user, and with no class given the server applies
+     * the predefined User class, just as a POST create does.
+     */
+    public function testSetCreatesAUserThatDoesNotExistYet(): void
+    {
+        $userId = 'php-sdk-upsert-user-' . uniqid();
+
+        try {
+            $created = $this->pubnub->dataSync()->setUser()
+                ->userId($userId)
+                ->entityClassVersion(1)
+                ->status('created-by-set')
+                ->payload(['name' => 'Alice'])
+                ->envelope();
+
+            $this->assertSucceededWith(201, $created, 'the creating PUT');
+            $this->assertSame($userId, $created->getResult()->getId());
+            $this->assertSame('User', $created->getResult()->getData()->getEntityClass());
+            $this->assertSame('created-by-set', $created->getResult()->getData()->getStatus());
+
+            $replaced = $this->pubnub->dataSync()->setUser()
+                ->userId($userId)
+                ->entityClassVersion(1)
+                ->status('replaced')
+                ->payload(['name' => 'Alice Cooper'])
+                ->envelope();
+
+            $this->assertSucceededWith(200, $replaced, 'the replacing PUT');
+            $this->assertSame(['name' => 'Alice Cooper'], $replaced->getResult()->getData()->getPayload());
+            $this->assertNotSame($created->getResult()->getETag(), $replaced->getResult()->getETag());
+        } finally {
+            $this->deleteQuietly(fn() => $this->pubnub->dataSync()->deleteUser()->userId($userId)->sync());
+        }
+    }
+
+    public function testSetWithIfMatchDoesNotCreateAMissingUser(): void
+    {
+        $userId = 'php-sdk-upsert-user-' . uniqid();
+
+        try {
+            $wasRejected = false;
+
+            try {
+                $this->pubnub->dataSync()->setUser()
+                    ->userId($userId)
+                    ->entityClassVersion(1)
+                    ->ifMatchesETag('"non-matching-etag"')
+                    ->sync();
+            } catch (PubNubServerException $exception) {
+                $wasRejected = true;
+            }
+
+            $this->assertTrue($wasRejected, 'a PUT carrying If-Match must only ever update');
+
+            try {
+                $this->pubnub->dataSync()->getUser()->userId($userId)->sync();
+                $this->fail('the rejected PUT must not have created the user');
+            } catch (PubNubServerException $exception) {
+                $this->assertSame(404, $exception->getStatusCode());
+            }
+        } finally {
+            $this->deleteQuietly(fn() => $this->pubnub->dataSync()->deleteUser()->userId($userId)->sync());
+        }
+    }
+
+    public function testSetCreatesAChannelThatDoesNotExistYet(): void
+    {
+        $channelId = 'php-sdk-upsert-channel-' . uniqid();
+
+        try {
+            $created = $this->pubnub->dataSync()->setChannel()
+                ->channelId($channelId)
+                ->entityClass('Channel')
+                ->entityClassVersion(1)
+                ->status('created-by-set')
+                ->payload(['name' => 'Support'])
+                ->envelope();
+
+            $this->assertSucceededWith(201, $created, 'the creating PUT');
+            $this->assertSame($channelId, $created->getResult()->getId());
+            $this->assertSame('Channel', $created->getResult()->getData()->getEntityClass());
+
+            // The class is immutable but resending the stored one is fine.
+            $replaced = $this->pubnub->dataSync()->setChannel()
+                ->channelId($channelId)
+                ->entityClass('Channel')
+                ->entityClassVersion(1)
+                ->status('replaced')
+                ->payload(['name' => 'Support (retired)'])
+                ->envelope();
+
+            $this->assertSucceededWith(200, $replaced, 'the replacing PUT');
+            $this->assertSame('replaced', $replaced->getResult()->getData()->getStatus());
+            $this->assertSame(['name' => 'Support (retired)'], $replaced->getResult()->getData()->getPayload());
+        } finally {
+            $this->deleteQuietly(fn() => $this->pubnub->dataSync()->deleteChannel()->channelId($channelId)->sync());
+        }
+    }
+
+    public function testSetCreatesAMembershipThatDoesNotExistYet(): void
+    {
+        $channelId = $this->createChannel();
+        $userId = $this->createUser();
+        $membershipId = 'php-sdk-upsert-mem-' . uniqid();
+
+        try {
+            $created = $this->pubnub->dataSync()->setMembership()
+                ->membershipId($membershipId)
+                ->channelId($channelId)
+                ->userId($userId)
+                ->relationshipClassVersion(1)
+                ->status('created-by-set')
+                ->payload(['role' => 'moderator'])
+                ->envelope();
+
+            $this->assertSucceededWith(201, $created, 'the creating PUT');
+            $membership = $created->getResult()->getData();
+            $this->assertSame($membershipId, $created->getResult()->getId());
+            $this->assertSame($channelId, $membership->getChannelId());
+            $this->assertSame($userId, $membership->getUserId());
+            $this->assertSame('created-by-set', $membership->getStatus());
+
+            // Leaving the immutable links out of a later replace keeps them as they are.
+            $replaced = $this->pubnub->dataSync()->setMembership()
+                ->membershipId($membershipId)
+                ->relationshipClassVersion(1)
+                ->status('replaced')
+                ->envelope();
+
+            $this->assertSucceededWith(200, $replaced, 'the replacing PUT');
+            $this->assertSame('replaced', $replaced->getResult()->getData()->getStatus());
+            $this->assertSame($channelId, $replaced->getResult()->getData()->getChannelId());
+            $this->assertSame($userId, $replaced->getResult()->getData()->getUserId());
+        } finally {
+            $this->deleteQuietly(
+                fn() => $this->pubnub->dataSync()->deleteMembership()->membershipId($membershipId)->sync()
+            );
+            $this->pubnub->dataSync()->deleteUser()->userId($userId)->sync();
+            $this->pubnub->dataSync()->deleteChannel()->channelId($channelId)->sync();
+        }
+    }
+
+    public function testSetCannotCreateAMembershipWithoutItsChannelAndUser(): void
+    {
+        $membershipId = 'php-sdk-upsert-mem-' . uniqid();
+
+        try {
+            $wasRejected = false;
+
+            try {
+                $this->pubnub->dataSync()->setMembership()
+                    ->membershipId($membershipId)
+                    ->relationshipClassVersion(1)
+                    ->status('missing-links')
+                    ->sync();
+            } catch (PubNubServerException $exception) {
+                $wasRejected = true;
+            }
+
+            $this->assertTrue($wasRejected, 'creating a membership through PUT needs its channel and user');
+        } finally {
+            $this->deleteQuietly(
+                fn() => $this->pubnub->dataSync()->deleteMembership()->membershipId($membershipId)->sync()
+            );
+        }
+    }
+
+    private function assertSucceededWith(int $statusCode, PNEnvelope $envelope, string $what): void
+    {
+        $exception = $envelope->getStatus()->getException();
+        $this->assertFalse(
+            $envelope->isError(),
+            $what . ' failed: ' . ($exception !== null ? $exception->getMessage() : 'unknown error')
+        );
+        $this->assertSame($statusCode, $envelope->getStatus()->getStatusCode(), $what . ' status code');
+    }
+
+    /**
+     * @param callable(): mixed $delete
+     */
+    private function deleteQuietly(callable $delete): void
+    {
+        try {
+            $delete();
+        } catch (PubNubServerException $exception) {
+            // Not there, which is the expected outcome when nothing was created.
         }
     }
 
