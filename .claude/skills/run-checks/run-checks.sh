@@ -2,12 +2,12 @@
 # Runs the offline verification steps and prints a compact summary.
 # Success prints one line per step; failure prints only the first lines of the failing output.
 #
-# Usage: scripts/run-checks.sh [--full] [extra phpunit test paths...]
+# Usage: bash .claude/skills/run-checks/run-checks.sh [--full] [extra phpunit test paths...]
 #   --full   also run PHPStan on the whole project (as CI does)
 #   MAX_LINES=40 limits failure output per step (default 40)
 
 set -u
-cd "$(dirname "$0")/.." || exit 2
+cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" || exit 2
 
 MAX_LINES="${MAX_LINES:-40}"
 FULL=0

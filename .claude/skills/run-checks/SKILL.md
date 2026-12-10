@@ -8,7 +8,7 @@ description: Runs the PubNub PHP SDK verification steps (offline PHPUnit tests, 
 Run one script from the repository root. It prints a one-line summary per step and only the first lines of any failure, which keeps the output small.
 
 ```bash
-scripts/run-checks.sh [--full] [extra phpunit test paths...]
+bash .claude/skills/run-checks/run-checks.sh [--full] [extra phpunit test paths...]
 ```
 
 - Always runs `tests/unit`, then PHPStan and PHPCS (PSR-12) on PHP files changed against `origin/master` plus untracked ones.
