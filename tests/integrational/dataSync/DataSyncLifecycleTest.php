@@ -355,6 +355,7 @@ class DataSyncLifecycleTest extends TestCase
                     ->sync();
             } catch (PubNubServerException $exception) {
                 $wasRejected = true;
+                $this->assertSame(412, $exception->getStatusCode());
             }
 
             $this->assertTrue($wasRejected, 'a PUT carrying If-Match must only ever update');
@@ -385,6 +386,7 @@ class DataSyncLifecycleTest extends TestCase
                     ->sync();
             } catch (PubNubServerException $exception) {
                 $wasRejected = true;
+                $this->assertSame(400, $exception->getStatusCode());
             }
 
             $this->assertTrue($wasRejected, 'creating an entity through PUT needs its class');

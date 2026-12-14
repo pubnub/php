@@ -3,6 +3,7 @@
 namespace PubNubTests\integrational\dataSync;
 
 use PHPUnit\Framework\TestCase;
+use PubNub\Exceptions\PubNubServerException;
 use PubNub\Models\Consumer\DataSync\PNDataSyncEventResult;
 use PubNub\Models\Consumer\DataSync\PNDataSyncPatch;
 use PubNub\PNConfiguration;
@@ -380,6 +381,7 @@ class DataSyncEventTest extends TestCase
         $secondUserId = $this->createUser();
         $firstMembershipId = 'php-sdk-event-mem-' . uniqid();
         $secondMembershipId = 'php-sdk-event-mem-' . uniqid();
+        $createdMembershipIds = [];
 
         try {
             foreach ([$firstMembershipId => $firstUserId, $secondMembershipId => $secondUserId] as $id => $userId) {
@@ -391,6 +393,7 @@ class DataSyncEventTest extends TestCase
                     ->status('active')
                     ->payload(['role' => 'member'])
                     ->sync();
+                $createdMembershipIds[] = $id;
             }
 
             $trigger = function () use ($firstMembershipId): void {
@@ -411,10 +414,29 @@ class DataSyncEventTest extends TestCase
             $this->assertSame($firstUserId, $deleted->getEntityBId());
             $this->assertNotSame($secondUserId, $deleted->getEntityBId());
         } finally {
-            $this->pubnub->dataSync()->deleteMembership()->membershipId($secondMembershipId)->sync();
+            // The trigger has already deleted the first membership when the test got that far.
+            foreach ($createdMembershipIds as $id) {
+                $this->deleteIfPresent(
+                    fn() => $this->pubnub->dataSync()->deleteMembership()->membershipId($id)->sync()
+                );
+            }
             $this->pubnub->dataSync()->deleteUser()->userId($firstUserId)->sync();
             $this->pubnub->dataSync()->deleteUser()->userId($secondUserId)->sync();
             $this->pubnub->dataSync()->deleteChannel()->channelId($channelId)->sync();
+        }
+    }
+
+    /**
+     * Runs a cleanup delete, treating a record that is already gone as deleted.
+     */
+    private function deleteIfPresent(callable $delete): void
+    {
+        try {
+            $delete();
+        } catch (PubNubServerException $exception) {
+            if ($exception->getStatusCode() !== 404) {
+                throw $exception;
+            }
         }
     }
 
